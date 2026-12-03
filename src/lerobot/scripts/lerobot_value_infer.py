@@ -35,9 +35,6 @@ from lerobot.configs.value import ValueInferencePipelineConfig
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
 from lerobot.datasets.utils import load_info, write_info
 from lerobot.policies.factory import make_policy, make_pre_post_processors
-from lerobot.scripts.value_infer_viz import (
-    _export_overlay_videos,
-)
 from lerobot.utils.constants import (
     CHECKPOINTS_DIR,
     LAST_CHECKPOINT_LINK,
@@ -430,6 +427,8 @@ def _export_visualization_outputs(
     cfg: ValueInferencePipelineConfig,
     output_dir: Path,
 ) -> list[str]:
+    from lerobot.scripts.value_infer_viz import _export_overlay_videos
+
     viz_output_dir = output_dir / "viz"
     written_videos = _export_overlay_videos(
         dataset=dataset,

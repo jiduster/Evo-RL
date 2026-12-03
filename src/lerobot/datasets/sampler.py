@@ -26,6 +26,7 @@ class EpisodeAwareSampler:
         episode_indices_to_use: list | None = None,
         drop_n_first_frames: int = 0,
         drop_n_last_frames: int = 0,
+        allowed_indices: set[int] | None = None,
         shuffle: bool = False,
     ):
         """Sampler that optionally incorporates episode boundary information.
@@ -44,7 +45,11 @@ class EpisodeAwareSampler:
             zip(dataset_from_indices, dataset_to_indices, strict=True)
         ):
             if episode_indices_to_use is None or episode_idx in episode_indices_to_use:
-                indices.extend(range(start_index + drop_n_first_frames, end_index - drop_n_last_frames))
+                episode_indices = range(start_index + drop_n_first_frames, end_index - drop_n_last_frames)
+                if allowed_indices is None:
+                    indices.extend(episode_indices)
+                else:
+                    indices.extend(index for index in episode_indices if index in allowed_indices)
 
         self.indices = indices
         self.shuffle = shuffle

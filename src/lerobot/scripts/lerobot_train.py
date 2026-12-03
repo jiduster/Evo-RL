@@ -176,11 +176,21 @@ def train(
     # Create Accelerator if not provided
     # It will automatically detect if running in distributed mode or single-process mode
     # We set step_scheduler_with_optimizer=False to prevent accelerate from adjusting the lr_scheduler steps based on the num_processes
-    # We set find_unused_parameters=True to handle models with conditional computation
+    # Stage2 Evo1 uses InternVL gradient checkpointing. With DDP's
+    # find_unused_parameters traversal enabled, checkpointed VLM parameters can
+    # trigger "Expected to mark a variable ready only once" during backward.
+    # The stage2 graph is static, so use DDP static_graph there and keep the
+    # previous conditional-parameter behavior for other policies/stage1.
     if accelerator is None:
         from accelerate.utils import DistributedDataParallelKwargs
 
-        ddp_kwargs = DistributedDataParallelKwargs(find_unused_parameters=True)
+        is_evo1_stage2 = getattr(cfg.policy, "type", None) == "evo1" and getattr(
+            cfg.policy, "training_stage", None
+        ) == "stage2"
+        ddp_kwargs = DistributedDataParallelKwargs(
+            find_unused_parameters=not is_evo1_stage2,
+            static_graph=is_evo1_stage2,
+        )
         # Accelerate auto-detects the device based on the available hardware and ignores the policy.device setting.
         # Force the device to be CPU when policy.device is set to CPU.
         force_cpu = cfg.policy.device == "cpu"
@@ -382,6 +392,37 @@ def train(
     else:
         shuffle = True
         sampler = None
+
+    # ACP filtered runs keep all original rows and mask only invalid action
+    # chunk starts. This preserves contiguous action queries in LeRobotDataset.
+    if cfg.acp.sample_mask_field is not None:
+        field = cfg.acp.sample_mask_field
+        if field not in dataset.hf_dataset.column_names:
+            raise ValueError(f"ACP sample mask field '{field}' is missing from the dataset.")
+        mask_values = dataset.hf_dataset[field]
+        allowed_indices = {
+            int(row["index"])
+            for row, value in zip(dataset.hf_dataset, mask_values, strict=True)
+            if int(torch.as_tensor(value).item()) == 1
+        }
+        if not allowed_indices:
+            raise ValueError(f"ACP sample mask field '{field}' contains no usable starts.")
+        sampler = EpisodeAwareSampler(
+            dataset.meta.episodes["dataset_from_index"],
+            dataset.meta.episodes["dataset_to_index"],
+            episode_indices_to_use=dataset.episodes,
+            allowed_indices=allowed_indices,
+            shuffle=True,
+        )
+        shuffle = False
+        if is_main_process:
+            logging.info(
+                "ACP sample mask (%s): keeping %d/%d frame starts (%.2f%%)",
+                field,
+                len(allowed_indices),
+                len(dataset),
+                100.0 * len(allowed_indices) / len(dataset),
+            )
 
     dataloader = torch.utils.data.DataLoader(
         dataset,

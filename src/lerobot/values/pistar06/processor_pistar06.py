@@ -164,7 +164,12 @@ class Pistar06PrepareImagesProcessorStep(ProcessorStep):
             )
 
         reference_img = self._process_camera_batch(torch.as_tensor(observation[present_img_keys[0]]))
-        bsize = reference_img.shape[0]
+        bsize, channels, height, width = reference_img.shape
+        spatial_size = (height, width)
+        if any(self._to_bchw(torch.as_tensor(observation[key])).shape[-2:] != spatial_size for key in present_img_keys):
+            # Match the default SigLIP input size before stacking heterogeneous cameras.
+            spatial_size = (384, 384)
+        blank = reference_img.new_zeros((bsize, channels, *spatial_size))
         image_tensors: list[Tensor] = []
         image_masks: list[Tensor] = []
 
@@ -175,15 +180,16 @@ class Pistar06PrepareImagesProcessorStep(ProcessorStep):
                     raise ValueError(
                         f"Mismatched batch size across cameras. Camera '{key}' has {img.shape[0]}, expected {bsize}."
                     )
-                if img.shape[1:] != reference_img.shape[1:]:
+                if img.shape[1] != channels:
                     raise ValueError(
-                        "Camera tensors must share the same [C,H,W] shape before model preprocessing. "
-                        f"Camera '{key}' has {tuple(img.shape[1:])}, expected {tuple(reference_img.shape[1:])}."
+                        f"Camera '{key}' has {img.shape[1]} channels, expected {channels}."
                     )
+                if img.shape[-2:] != spatial_size:
+                    img = functional.interpolate(img, size=spatial_size, mode="bilinear", align_corners=False)
                 image_tensors.append(img)
                 image_masks.append(torch.ones(bsize, dtype=torch.bool))
             else:
-                image_tensors.append(torch.zeros_like(reference_img))
+                image_tensors.append(blank)
                 image_masks.append(torch.zeros(bsize, dtype=torch.bool))
 
         images = torch.stack(image_tensors, dim=1)

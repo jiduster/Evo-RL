@@ -38,6 +38,10 @@ class ACPConfig:
     enable: bool = False
     indicator_field: str = "complementary_info.acp_indicator"
     indicator_dropout_prob: float = 0.0
+    # Optional per-frame mask used by the policy sampler. A value of 1 keeps the
+    # frame as an action-chunk start; 0 leaves the frame in the dataset so that
+    # neighboring action queries stay contiguous, but excludes it from training.
+    sample_mask_field: str | None = None
 
 
 @dataclass
